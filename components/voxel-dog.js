@@ -4,7 +4,7 @@ import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls'
 import { mergeBufferGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils'
 import Router from 'next/router'
 import { Box, useColorMode, useColorModeValue } from '@chakra-ui/react'
-import { DogSpinner, DogContainer } from './voxel-dog-loader'
+import { DogSpinner, DogContainer, RoomFallback } from './voxel-dog-loader'
 import { loadGLTFModel } from '../libs/model'
 import { createHotspots } from './room-hotspots'
 import { SHEET_BELOW, SHEET_HEIGHT } from './panel'
@@ -15,6 +15,7 @@ import { GITHUB_URL } from '../libs/links'
 const GLIDE_MS = 900
 const NAVBAR_HEIGHT = 64
 const SHADOW_EVERY = 3 // redraw shadows every Nth frame
+const FRAME_MS = 1000 / 60 // smoothing rates below are tuned per 60 fps frame
 // Filmic tone mapping darkens a little: lift the lamp-lit night more
 // than full daylight, which would wash out
 const TONE_EXPOSURE = { night: 1.25, day: 0.65 }
@@ -34,6 +35,16 @@ const CHAIR_COLORS = [
   [136, 0x3a7556], // dark green
   [137, 0x2b5c42] // dark green in shade
 ]
+
+// Checked once: can this browser draw the room at all?
+let webglOk = null
+const hasWebGL = () => {
+  if (webglOk === null) {
+    const canvas = document.createElement('canvas')
+    webglOk = Boolean(canvas.getContext('webgl2') || canvas.getContext('webgl'))
+  }
+  return webglOk
+}
 
 function easeOutCirc(x) {
   return Math.sqrt(1 - Math.pow(x - 1, 4))
@@ -1553,7 +1564,8 @@ const VoxelDog = ({
   hero = false
 }) => {
   const refContainer = useRef()
-  const [loading, setLoading] = useState(true)
+  const [failed, setFailed] = useState(() => !hasWebGL())
+  const [loading, setLoading] = useState(() => hasWebGL())
   const refRenderer = useRef()
   const refLights = useRef(null)
   const refLightTarget = useRef(LIGHTS.dark)
@@ -1609,7 +1621,8 @@ const VoxelDog = ({
 
   useEffect(() => {
     const { current: container } = refContainer
-    if (container) {
+    // No WebGL (old device, hardware acceleration off): the fallback shows
+    if (container && hasWebGL()) {
       const scW = container.clientWidth
       const scH = container.clientHeight
 
@@ -1799,6 +1812,19 @@ const VoxelDog = ({
       controls.enableZoom = false
       controls.enablePan = false
       renderer.domElement.style.touchAction = 'pan-y'
+      // Keep the browser right-click menu (OrbitControls blocks it otherwise)
+      const allowContextMenu = event => event.stopImmediatePropagation()
+      renderer.domElement.addEventListener(
+        'contextmenu',
+        allowContextMenu,
+        true
+      )
+
+      // 60 fps frames since the last render, so motion keeps the same speed
+      // at 30, 60 or 120 fps; k(rate) is a per-frame rate scaled to that
+      let steps = 1
+      const k = rate => 1 - Math.pow(1 - rate, steps)
+      const scratchColor = new THREE.Color()
 
       // Camera sways gently around a hero angle facing Perrito instead of
       // spinning 360 (which hid his face half the time). Dragging still
@@ -2024,8 +2050,8 @@ const VoxelDog = ({
             heroSpherical.theta + sway - swaySpherical.theta + Math.PI,
             Math.PI * 2
           ) - Math.PI
-        swaySpherical.theta += delta * 0.03
-        swaySpherical.phi += (heroSpherical.phi - swaySpherical.phi) * 0.03
+        swaySpherical.theta += delta * k(0.03)
+        swaySpherical.phi += (heroSpherical.phi - swaySpherical.phi) * k(0.03)
         swaySpherical.radius = heroSpherical.radius
         offset.setFromSpherical(swaySpherical)
         camera.position.copy(target).add(offset)
@@ -2043,12 +2069,19 @@ const VoxelDog = ({
         loadGLTFModel(scene, urlDogGLB, {
           receiveShadow: true,
           castShadow: true
-        }),
+        }).catch(() => null),
         shelfPosts
       ]).then(([model, posts]) => {
         // This room was already torn down (React mounts effects twice in
         // development): don't wire the late model into anything
         if (disposed) return
+        if (!model) {
+          // Model failed to load: drop the empty canvas, show the fallback
+          renderer.domElement.remove()
+          setFailed(true)
+          setLoading(false)
+          return
+        }
         // Bounding box of the chair/dog only: the GLB also contains a flat
         // ground/shadow plane that would otherwise blow up the box
         const fullBox = new THREE.Box3().setFromObject(model)
@@ -2552,14 +2585,14 @@ const VoxelDog = ({
         const targetValues = refLightTarget.current
         for (const key of Object.keys(lights)) {
           const light = lights[key]
-          light.color.lerp(new THREE.Color(targetValues[key].color), 0.08)
+          light.color.lerp(scratchColor.set(targetValues[key].color), k(0.08))
           if (key === 'lamp') continue
           light.intensity +=
-            (targetValues[key].intensity - light.intensity) * 0.08
+            (targetValues[key].intensity - light.intensity) * k(0.08)
         }
         // Lamp: comes up quickly, cools down slowly like a filament, and
         // flickers a few times when the visitor switches to dark mode
-        const lampRate = (target, now) => (target > now ? 0.08 : 0.05)
+        const lampRate = (target, now) => k(target > now ? 0.08 : 0.05)
         lampLevel +=
           (targetValues.lamp.intensity - lampLevel) *
           lampRate(targetValues.lamp.intensity, lampLevel)
@@ -2581,16 +2614,16 @@ const VoxelDog = ({
         lampFill.intensity = lights.lamp.intensity * LAMP_FILL
         if (dustMaterial) {
           dustMaterial.opacity +=
-            (targetValues.dust - dustMaterial.opacity) * 0.08
+            (targetValues.dust - dustMaterial.opacity) * k(0.08)
         }
         if (targetValues.skyPosition) {
-          lights.directional.position.lerp(targetValues.skyPosition, 0.05)
+          lights.directional.position.lerp(targetValues.skyPosition, k(0.05))
         }
-        sleepLevel += ((targetValues.sleep || 0) - sleepLevel) * 0.03
+        sleepLevel += ((targetValues.sleep || 0) - sleepLevel) * k(0.03)
         if (targetValues.zColor !== undefined) {
-          const zColor = new THREE.Color(targetValues.zColor)
+          const zColor = scratchColor.set(targetValues.zColor)
           for (const sprite of zSprites)
-            sprite.material.color.lerp(zColor, 0.08)
+            sprite.material.color.lerp(zColor, k(0.08))
         }
       }
 
@@ -2608,7 +2641,7 @@ const VoxelDog = ({
           // dim blue in dark mode
           screenLight.color.lerp(
             refColorMode.current === 'dark' ? SCREEN_DARK : SCREEN_LIGHT,
-            0.05
+            k(0.05)
           )
         }
         for (let i = 0; i < zSprites.length; i++) {
@@ -2865,9 +2898,9 @@ const VoxelDog = ({
             )
             level = awake * (gaze > 0 && goal === windowPoint ? gaze : 1)
           }
-          look.yaw += (yaw - look.yaw) * 0.08
-          look.pitch += (pitch - look.pitch) * 0.08
-          look.level += (level - look.level) * 0.06
+          look.yaw += (yaw - look.yaw) * k(0.08)
+          look.pitch += (pitch - look.pitch) * k(0.08)
+          look.level += (level - look.level) * k(0.06)
           rx += (-look.pitch - rx) * look.level
           ry += (look.yaw - ry) * look.level
           // Glance up towards the lamp (his left, +x) after a theme switch
@@ -2929,7 +2962,7 @@ const VoxelDog = ({
         const sky = refLightTarget.current.sky
         const u = skyMaterial.uniforms
         u.uTime.value = time
-        placeLevel += (place - placeLevel) * 0.04
+        placeLevel += (place - placeLevel) * k(0.04)
         u.uPlace.value = placeLevel
         if (!sky) return
         u.uTop.value.setHex(sky.top)
@@ -2987,7 +3020,7 @@ const VoxelDog = ({
         const positionAttr = dustGeometry.attributes.position
         for (let i = 0; i < dustData.length; i++) {
           const mote = dustData[i]
-          let y = positionAttr.getY(i) + mote.speed
+          let y = positionAttr.getY(i) + mote.speed * steps
           if (y > dustMaxY) y = dustMinY
           positionAttr.setY(i, y)
           positionAttr.setX(
@@ -3011,7 +3044,7 @@ const VoxelDog = ({
             (refTopic.current && book.topic === refTopic.current)
           const out = active ? book.pullOut : 0
           book.mesh.position.z +=
-            (book.restZ + out - book.mesh.position.z) * 0.12
+            (book.restZ + out - book.mesh.position.z) * k(0.12)
         }
       }
 
@@ -3019,10 +3052,19 @@ const VoxelDog = ({
       // Reduced motion: no intro swing, start on the hero angle
       let frame = reduceMotion ? 101 : 0
       let tick = 0 // every rendered frame (frame stops counting after the intro)
+      let lastFrame = performance.now()
+      let skipped = false
       const animate = () => {
         req = requestAnimationFrame(animate)
 
-        frame = frame <= 100 ? frame + 1 : frame
+        // Reading in a panel: every other frame is plenty and saves battery
+        skipped = refPanelWidth.current && !glide && !skipped
+        if (skipped) return
+        const now = performance.now()
+        steps = THREE.MathUtils.clamp((now - lastFrame) / FRAME_MS, 0.25, 4)
+        lastFrame = now
+
+        frame = frame <= 100 ? Math.min(frame + steps, 101) : frame
         if (glide) updateGlide(performance.now())
 
         if (frame <= 100) {
@@ -3066,6 +3108,11 @@ const VoxelDog = ({
         disposed = true
         cancelAnimationFrame(req)
         hotspots.dispose()
+        renderer.domElement.removeEventListener(
+          'contextmenu',
+          allowContextMenu,
+          true
+        )
         renderer.domElement.remove()
         renderer.dispose()
       }
@@ -3095,6 +3142,7 @@ const VoxelDog = ({
   return (
     <DogContainer ref={refContainer}>
       {loading && <DogSpinner />}
+      {failed && <RoomFallback />}
       <Box
         ref={refLabel}
         display="none"

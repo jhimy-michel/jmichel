@@ -36,7 +36,7 @@ const Logo = () => {
         />
         <Text
           color={color}
-          fontFamily='"M PLUS Rounded 1c", sans-serif'
+          fontFamily="heading"
           fontWeight="bold"
           fontSize="18px"
           ml={3}

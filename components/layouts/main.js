@@ -95,7 +95,8 @@ const Main = ({ children, router }) => {
   const hash = useHash()
   const isHome = router.pathname === '/'
   const onShelf = router.pathname.startsWith('/posts')
-  const panelOpen = onShelf || (isHome && hash === '#about')
+  const notFound = router.pathname === '/404'
+  const panelOpen = onShelf || notFound || (isHome && hash === '#about')
   const panelWidth = onShelf ? PANEL_WIDTH.posts : PANEL_WIDTH.about
   // /posts#tech pulls the Tech book out of the shelf
   const activeTopic =

@@ -137,8 +137,8 @@ const components = {
 }
 
 const fonts = {
-  heading: "'M PLUS Rounded 1c'",
-  body: "'M PLUS Rounded 1c'"
+  heading: 'var(--font-rounded), system-ui, sans-serif',
+  body: 'var(--font-rounded), system-ui, sans-serif'
 }
 
 const config = {

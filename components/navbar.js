@@ -1,17 +1,5 @@
 import Logo from './logo'
-import NextLink from 'next/link'
-import {
-  Container,
-  Box,
-  HStack,
-  Menu,
-  MenuItem,
-  MenuList,
-  MenuButton,
-  IconButton,
-  useColorModeValue
-} from '@chakra-ui/react'
-import { HamburgerIcon } from '@chakra-ui/icons'
+import { Container, Box, HStack, useColorModeValue } from '@chakra-ui/react'
 import ThemeToggleButton from './theme-toggle-button'
 import LinkItem from './utils/linkItem'
 import { SITE_PADDING, SITE_WIDTH } from '../libs/layout'
@@ -44,34 +32,15 @@ const NavBar = props => {
         py={2}
       >
         <Logo />
-        <HStack spacing={1}>
-          <HStack spacing={1} display={{ base: 'none', md: 'flex' }}>
-            <LinkItem href="/#about" path={path}>
-              About
-            </LinkItem>
-            <LinkItem href="/posts" path={path}>
-              Posts
-            </LinkItem>
-          </HStack>
+        {/* Two links fit on phones too: no menu to open */}
+        <HStack spacing={{ base: 0, md: 1 }}>
+          <LinkItem href="/#about" path={path}>
+            About
+          </LinkItem>
+          <LinkItem href="/posts" path={path}>
+            Posts
+          </LinkItem>
           <ThemeToggleButton />
-          <Box display={{ base: 'inline-block', md: 'none' }}>
-            <Menu>
-              <MenuButton
-                as={IconButton}
-                icon={<HamburgerIcon />}
-                variant="ghost"
-                aria-label="Options"
-              />
-              <MenuList>
-                <MenuItem as={NextLink} href="/#about" scroll={false}>
-                  About
-                </MenuItem>
-                <MenuItem as={NextLink} href="/posts">
-                  Posts
-                </MenuItem>
-              </MenuList>
-            </Menu>
-          </Box>
         </HStack>
       </Container>
     </Box>

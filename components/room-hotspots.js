@@ -4,6 +4,7 @@ import * as THREE from 'three'
 // reports the spot under the mouse, a click (not a drag) picks it.
 // Rays hit the whole scene so the dog's head still blocks the laptop behind it.
 const CLICK_SLOP = 6 // px a pointer may move and still count as a click
+const TOUCH_LABEL_MS = 4000 // how long a tapped label stays up
 
 const isShown = object => {
   for (let o = object; o; o = o.parent) if (!o.visible) return false
@@ -63,16 +64,31 @@ export function createHotspots({ scene, camera, dom, onHover, onPick }) {
   const handleDown = event => {
     downAt = { x: event.clientX, y: event.clientY }
   }
+  // Touch has no hover: a tap shows the label, a second tap opens links
+  let hideTimer = null
+  const showForTouch = (spot, event) => {
+    clearTimeout(hideTimer)
+    setHovered(spot, event)
+    if (spot) hideTimer = setTimeout(() => setHovered(null), TOUCH_LABEL_MS)
+  }
   const handleUp = event => {
     if (!enabled || !downAt) return
     const moved = Math.hypot(event.clientX - downAt.x, event.clientY - downAt.y)
     downAt = null
     if (moved > CLICK_SLOP) return
     const spot = spotAt(event)
+    const touch = event.pointerType !== 'mouse'
+    if (touch && spot?.href && spot !== hovered) {
+      showForTouch(spot, event)
+      return
+    }
     if (spot) onPick(spot, event)
+    // Refresh the label so it shows the new state (theme, city)
+    if (touch) showForTouch(spot && !spot.href ? spot : null, event)
+    else if (spot?.action) setHovered(spot, event)
   }
-  const handleLeave = () => {
-    if (hovered) setHovered(null)
+  const handleLeave = event => {
+    if (event.pointerType === 'mouse' && hovered) setHovered(null)
   }
 
   dom.addEventListener('pointermove', handleMove)
@@ -92,6 +108,7 @@ export function createHotspots({ scene, camera, dom, onHover, onPick }) {
       if (!value && hovered) setHovered(null)
     },
     dispose() {
+      clearTimeout(hideTimer)
       dom.removeEventListener('pointermove', handleMove)
       dom.removeEventListener('pointerdown', handleDown)
       dom.removeEventListener('pointerup', handleUp)

@@ -17,12 +17,12 @@ const close = () => Router.push('/', undefined, { scroll: false })
 // it), but it's inert while closed so it can't be tabbed into
 const Panel = ({ open, width, resetKey, children }) => {
   const refPanel = useRef()
-  const refClose = useRef()
   const bg = useColorModeValue('brand.cream', 'brand.surface')
 
   useEffect(() => {
     if (!open) return
-    refClose.current?.focus({ preventScroll: true })
+    // Focus the panel itself: keyboard users land inside it, no ring on ✕
+    refPanel.current?.focus({ preventScroll: true })
     const onKey = event => {
       if (event.key === 'Escape') close()
     }
@@ -40,6 +40,8 @@ const Panel = ({ open, width, resetKey, children }) => {
       ref={refPanel}
       role="dialog"
       aria-label="Page content"
+      tabIndex={-1}
+      _focus={{ outline: 'none' }}
       {...(!open && { inert: '', 'aria-hidden': true })}
       position="fixed"
       zIndex={2}
@@ -63,7 +65,6 @@ const Panel = ({ open, width, resetKey, children }) => {
       transition="transform 0.45s cubic-bezier(0.2, 0.8, 0.2, 1), visibility 0.45s, width 0.45s ease"
     >
       <IconButton
-        ref={refClose}
         aria-label="Close"
         icon={<CloseIcon boxSize={3} />}
         variant="ghost"

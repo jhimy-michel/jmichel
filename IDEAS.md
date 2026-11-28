@@ -12,6 +12,12 @@ Brainstorm from 2026-11-12, to review later. ⭐ marks the ideas recommended to 
 
 Context: the home page hero is Perrito's room. It is a voxel room corner with the dog in his armchair, and it already follows the visitor's local time, the season, and day/night. The site is a static export on GitHub Pages, so ideas marked **(needs backend)** need a small serverless function, for example a Cloudflare Worker.
 
+**Next session, suggested order:**
+1. Commit the 2026-11-14 housekeeping.
+2. Split `components/voxel-dog.js` into `components/room/` (pure move, screenshot compare).
+3. Pick one: split Perrito off the chair in Blender (unlocks tail, real stretch, hopping down), real weather in the window, or the Photos page once photos are ready.
+4. Small fixes from "Still to check by eye" (section 6).
+
 ---
 
 ## 1. The room *is* the website
@@ -160,6 +166,9 @@ There is no server and no API cost: the model runs on the visitor's GPU through 
 - [ ] **Travel topic is empty:** write a first post (La Paz fits now) or hide the chip.
 - [ ] **Keyboard access to the room:** clicking objects works by mouse/touch only; the navbar covers the main pages, but the hover labels could get screen-reader text.
 - [ ] **Trim `archive/`** (1.6 MB in git: old photo, tulip, `.fbx`, old GLBs, old pages). Keep `perrito.blend`, the source of the poses.
+- [ ] **Commit the 2026-11-14 housekeeping** (preview panel removed, phone fixes, links in `libs/links.js`, Prettier pass, `IDEAS.md`).
+- [ ] **Still to check by eye:** phones in light mode; the hover label after clicking the window or lamp (it only refreshes when the mouse moves, so it can show the old place or mode); the lamp shade touching the clock at some camera sway angles; the room reaching slightly past the navbar's right edge on wide screens.
+- [ ] **Format the Markdown and CI files** (`IDEAS.md`, `README.md`, `.github/workflows/nextjs.yml`) with Prettier, or add them to `.prettierignore`, so `npm run prettier` stays code-only.
 - [ ] **Dev-only audit warnings:** 8 moderate (`minimatch` in the lint tooling). Production dependencies report 0.
 - [x] ~~Prettier format pass~~, `npm run prettier` script fixed, `.prettierignore` covers build output, archive, posts and `public` (2026-11-14).
 - [x] ~~Profile links in one place~~: `libs/links.js` (2026-11-14).
