@@ -2,7 +2,8 @@
 
 Brainstorm from 2026-11-12, to review later. ⭐ marks the ideas recommended to start with.
 
-**Built so far (updated 2026-11-14):**
+**Built so far (updated 2026-11-28):**
+- **2026-11-28:** right-click works over the room; on phones a first tap shows an object's label and a second tap opens it; About and Posts sit in the phone navbar (no menu); a fallback when WebGL or the model can't load; a Perrito 404 page; self-hosted font; lighter rendering while a panel is open, with the same animation speed at 60 and 120 Hz.
 - **Layout:** the room fills the screen on every page and pages open in a panel over it (bottom sheet on phones). Navbar and hero text share one column; on wide screens the text sits left and the room right.
 - **Room:** filmic lighting with a hemisphere light; side table with a bedside lamp (spotlight); Swiss station-style clock (Zürich time); voxel monstera; dark green armchair with an aguayo throw; two-board bookcase with one book per post plus placeholder photo frames; glowing fairy lights.
 - **Window:** Zürich (Alps and lake) or La Paz (Illimani, city lights, teleférico), alternating by day; click to switch; hover shows the place and its time. Snow outside in winter.
@@ -13,10 +14,10 @@ Brainstorm from 2026-11-12, to review later. ⭐ marks the ideas recommended to 
 Context: the home page hero is Perrito's room. It is a voxel room corner with the dog in his armchair, and it already follows the visitor's local time, the season, and day/night. The site is a static export on GitHub Pages, so ideas marked **(needs backend)** need a small serverless function, for example a Cloudflare Worker.
 
 **Next session, suggested order:**
-1. Commit the 2026-11-14 housekeeping.
+1. Recruiter fast path and AI-readable profile (section 6, items 1 and 2).
 2. Split `components/voxel-dog.js` into `components/room/` (pure move, screenshot compare).
-3. Pick one: split Perrito off the chair in Blender (unlocks tail, real stretch, hopping down), real weather in the window, or the Photos page once photos are ready.
-4. Small fixes from "Still to check by eye" (section 6).
+3. Pick one: "Ask Perrito" (section 6), split Perrito off the chair in Blender (unlocks tail, real stretch, hopping down), real weather in the window, or the Photos page once photos are ready.
+4. Small fixes from "Still to check by eye" (section 7).
 
 ---
 
@@ -159,15 +160,44 @@ There is no server and no API cost: the model runs on the visitor's GPU through 
 
 ---
 
-## 6. Open housekeeping (not ideas, still to do)
+## 6. AI age: recruiters and AI tools
+
+Review from 2026-11-28: the room is memorable, but the site doesn't yet sell the work. Recruiters scan for role, level, stack, impact and availability, and more and more of them ask ChatGPT, Perplexity or LinkedIn's AI instead of reading the site. "Cloud and AI" is claimed but no AI is shown.
+
+1. **AI-readable profile ⭐** (small, high leverage)
+   - `/llms.txt` plus a plain-text profile: role, stack, projects, links, written for AI readers.
+   - JSON-LD `Person` data: job title, employer, skills, location, profiles.
+   - So AI assistants describe you correctly when someone asks "who is Jhimy Michel?".
+2. **Recruiter fast path ⭐** (small)
+   - A "TL;DR" card at the top of About: role, years, stack, based in Zürich and Spain, open to opportunities or not, one-click CV PDF.
+   - Maybe a `?recruiter` link for applications that opens it directly.
+   - A sharper hero line than "Software engineer, Cloud and AI.", e.g. one concrete thing you build.
+3. **"Ask Perrito", grounded in your profile ⭐** (medium, strongest proof)
+   - Builds on "Talk to Perrito" (section 2) and "Chat with Perrito, kept to the facts" (section 3).
+   - Answers only from a facts file you control and cites the post or role each answer comes from.
+   - Add a short "how it works" note (retrieval, guardrails, model size): that's what technical recruiters and hiring managers read.
+4. **Two or three short case studies** (needs content)
+   - Problem → what you built → result, with a diagram. PlaynVoice and Kaleidosim work, within what's OK to share.
+   - One good case study is worth more for hiring than any room animation.
+5. **AI-native flexes, later**
+   - Semantic "ask the bookshelf" search (section 3, item 4).
+   - "How it's built" mode (section 4).
+   - A tiny MCP server: "connect Claude to my CV". Niche, but memorable for AI teams.
+
+---
+
+## 7. Open housekeeping (not ideas, still to do)
 
 - [ ] **Split `components/voxel-dog.js`** (about 3,200 lines) into a `components/room/` folder: lighting, sky/window, furniture, Perrito's animations, and the component itself. A pure move; compare screenshots before and after.
 - [ ] **Social preview image:** links still show the personal photo (`jhimy_michel.png`); a picture of the room would match the site.
 - [ ] **Travel topic is empty:** write a first post (La Paz fits now) or hide the chip.
 - [ ] **Keyboard access to the room:** clicking objects works by mouse/touch only; the navbar covers the main pages, but the hover labels could get screen-reader text.
 - [ ] **Trim `archive/`** (1.6 MB in git: old photo, tulip, `.fbx`, old GLBs, old pages). Keep `perrito.blend`, the source of the poses.
-- [ ] **Commit the 2026-11-14 housekeeping** (preview panel removed, phone fixes, links in `libs/links.js`, Prettier pass, `IDEAS.md`).
-- [ ] **Still to check by eye:** phones in light mode; the hover label after clicking the window or lamp (it only refreshes when the mouse moves, so it can show the old place or mode); the lamp shade touching the clock at some camera sway angles; the room reaching slightly past the navbar's right edge on wide screens.
+- [ ] **Still to check by eye:** phones in light mode; the lamp shade touching the clock at some camera sway angles; the room reaching slightly past the navbar's right edge on wide screens.
+- [ ] **Light mode on first visit:** `_document.js` passes `initialColorMode='dark'` while the theme uses the system setting; check that a visitor with a light OS gets light mode.
+- [ ] **Shelf view (`/posts`):** the lamp sits in front of the bookshelf and draws the eye; try another camera angle or hide the lamp there. The navbar name also sits on the busy chair in that view (no fade on desktop).
+- [ ] **Swipe down to close** the phone bottom sheet (today only ✕ closes it).
+- [ ] **Small tablets (480–560 px wide)** get the 440 px side panel and only a sliver of room beside it.
 - [ ] **Format the Markdown and CI files** (`IDEAS.md`, `README.md`, `.github/workflows/nextjs.yml`) with Prettier, or add them to `.prettierignore`, so `npm run prettier` stays code-only.
 - [ ] **Dev-only audit warnings:** 8 moderate (`minimatch` in the lint tooling). Production dependencies report 0.
 - [x] ~~Prettier format pass~~, `npm run prettier` script fixed, `.prettierignore` covers build output, archive, posts and `public` (2026-11-14).

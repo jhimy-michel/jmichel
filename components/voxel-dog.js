@@ -70,6 +70,26 @@ function getSeason(month = new Date().getMonth()) {
   return 'winter'
 }
 
+// Christmas: 28 November to Epiphany (6 January)
+function isChristmas(date = new Date()) {
+  const month = date.getMonth()
+  const day = date.getDate()
+  return (
+    (month === 10 && day >= 28) || month === 11 || (month === 0 && day <= 6)
+  )
+}
+
+// Beanie colours in the palette (main red and ribs), to find the hat
+const BEANIE_REDS = [216, 217]
+const MUG_SCALE = 1.4 // the mug read too small once the camera zoomed out
+
+// TEMPORARY test: ?hi=<ms> freezes the hi visit at that moment, for
+// checking poses in screenshots. Remove after
+const HI_TEST =
+  typeof window !== 'undefined'
+    ? new URLSearchParams(window.location.search).get('hi')
+    : null
+
 function currentHour() {
   const now = new Date()
   return now.getHours() + now.getMinutes() / 60
@@ -603,7 +623,16 @@ function buildThrow(unit, armWidth, length, drop) {
   texture.magFilter = THREE.NearestFilter
   texture.wrapS = texture.wrapT = THREE.RepeatWrapping
   texture.encoding = THREE.sRGBEncoding
-  const material = new THREE.MeshStandardMaterial({ map: texture })
+  // Woven pattern on the cloth's two big faces at one scale everywhere, so
+  // the bands line up across pieces; plain dark red on the thin edges
+  const tile = unit * 0.16
+  const edge = new THREE.MeshStandardMaterial({ color: 0x7a1022 })
+  const woven = (u, v) => {
+    const map = texture.clone()
+    map.needsUpdate = true
+    map.repeat.set(u / tile, v / tile)
+    return new THREE.MeshStandardMaterial({ map })
+  }
 
   // Pieces given by their min/max corners. A small gap `e` keeps every
   // face off the armrest and off the other pieces: faces sharing a plane
@@ -612,10 +641,19 @@ function buildThrow(unit, armWidth, length, drop) {
   const t = unit * 0.02 // thickness
   const e = t * 0.15
   const piece = ([x0, y0, z0], [x1, y1, z1]) => {
-    const mesh = new THREE.Mesh(
-      new THREE.BoxGeometry(x1 - x0, y1 - y0, z1 - z0),
-      material
-    )
+    const [dx, dy, dz] = [x1 - x0, y1 - y0, z1 - z0]
+    const thin = [dx, dy, dz].indexOf(Math.min(dx, dy, dz))
+    // Box faces: +x, -x, +y, -y, +z, -z (UVs: x faces z by y, y faces
+    // x by z, z faces x by y)
+    const faces = [
+      thin === 0 ? woven(dz, dy) : edge,
+      thin === 0 ? woven(dz, dy) : edge,
+      thin === 1 ? woven(dx, dz) : edge,
+      thin === 1 ? woven(dx, dz) : edge,
+      thin === 2 ? woven(dx, dy) : edge,
+      thin === 2 ? woven(dx, dy) : edge
+    ]
+    const mesh = new THREE.Mesh(new THREE.BoxGeometry(dx, dy, dz), faces)
     mesh.position.set((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2)
     mesh.castShadow = mesh.receiveShadow = true
     group.add(mesh)
@@ -1009,9 +1047,75 @@ const PET_MS = 1600
 // Blender). Offsets from the rest position, angles in degrees
 const PAW_POSES = {
   // Cheer: both paws up at his chin (like the coffee sip, both sides)
-  cheer: { pos: [-0.2, 0.15, 0.15], rx: -70, ry: -40 }
+  cheer: { pos: [-0.2, 0.15, 0.15], rx: -70, ry: -40 },
+  // Wave: right paw up beside his face
+  wave: { pos: [0.05, 0.35, 0.15], rx: -110, ry: -10 },
+  // Jumping: paws reach forwards and a little down, ready to land
+  reach: { pos: [0, -0.05, 0.25], rx: -35, ry: 0 }
 }
 const CHEER_MS = 1400
+
+// Saying hi: he sets the laptop on the seat, hops down onto the rug
+// (facing out like the chair), looks up, waves, and hops back. Once per page load (kept
+// in memory only), and again on a double click
+let saidHiThisLoad = false
+const VISIT_MS = 5800
+const HI_DELAY_MS = 3000 // after the intro, before the automatic hi
+const HI_WORDS = ['Hi! 👋', '¡Hola!', 'Grüezi!']
+const HOP_HEIGHT = 0.8 // model units
+// Standing: the legs move from the front of his lap to under the middle
+// of his body, top tucked against its underside (model units)
+const LEG_STAND = { back: 0.55, down: 0.3 }
+
+// The two jumps (ms into the visit): a crouch to wind up, then a quick
+// gravity arc. Down to the rug forwards, back up onto the seat backwards
+const JUMP_DOWN = { crouch: 500, off: 760, land: 1200 }
+const JUMP_UP = { crouch: 4300, off: 4560, land: 5000 }
+
+// Where the visit is at `ms` in. lid 0..1 closed; out 0 seated..1 on the
+// rug (steady across each jump); arc 0..1 jump height (a parabola, like
+// gravity); air 0..1 mid-jump; lean and pitch tip his body (radians,
+// forward +); stretch changes his height (crouch and landing squash
+// negative, take-off stretch positive); turn 0..1 looking up at the
+// visitor; wave
+function visitPose(ms) {
+  const clamp01 = x => THREE.MathUtils.clamp(x, 0, 1)
+  const seg = (a, b) => smoothstep(clamp01((ms - a) / (b - a)))
+  const bump = (a, b) =>
+    ms > a && ms < b ? Math.sin((Math.PI * (ms - a)) / (b - a)) : 0
+  const flight = jump => clamp01((ms - jump.off) / (jump.land - jump.off))
+  const down = flight(JUMP_DOWN)
+  const up = flight(JUMP_UP)
+  const inAir = t => t > 0 && t < 1
+  const t = inAir(down) ? down : inAir(up) ? up : 0
+  const air = t ? Math.sin(Math.PI * t) : 0
+  const crouch = jump => bump(jump.crouch, jump.off + 40)
+  const push = jump => bump(jump.off - 20, jump.off + 140)
+  const landing = jump => bump(jump.land - 20, jump.land + 260)
+  const rebound = jump => bump(jump.land + 240, jump.land + 420)
+  return {
+    lid: seg(0, 450) * (1 - seg(JUMP_UP.land + 250, JUMP_UP.land + 800)),
+    out: down * (1 - up),
+    arc: 4 * t * (1 - t),
+    air,
+    // Leans into the crouch (forwards to jump down, back to jump up) and
+    // tips forward in the air going down, back going up
+    lean: 0.18 * crouch(JUMP_DOWN) - 0.1 * crouch(JUMP_UP),
+    pitch: inAir(down) ? 0.4 * air : inAir(up) ? -0.22 * air : 0,
+    stretch:
+      -0.14 * (crouch(JUMP_DOWN) + crouch(JUMP_UP)) +
+      0.1 * (push(JUMP_DOWN) + push(JUMP_UP)) -
+      0.2 * (landing(JUMP_DOWN) + landing(JUMP_UP)) +
+      0.04 * (rebound(JUMP_DOWN) + rebound(JUMP_UP)),
+    // Legs swing from forward (sitting) to straight down (standing) in
+    // the air on the way down, and back on the way up
+    legs:
+      seg(JUMP_DOWN.off, JUMP_DOWN.land - 80) *
+      (1 - seg(JUMP_UP.off + 40, JUMP_UP.land - 40)),
+    turn: seg(1450, 1800) * (1 - seg(4000, JUMP_UP.crouch)),
+    wave: ms > 1800 && ms < 4000 ? envelope((ms - 1800) / 2200, 0.15) : 0
+  }
+}
 const WAKE_MS = 2600
 const BUBBLE_MS = 3200
 
@@ -1143,6 +1247,137 @@ function buildTulips() {
   }
   return group
 }
+
+// How far the tree reaches from its centre: turned layers plus baubles
+const TREE_REACH = 0.43
+
+// Christmas: a stepped voxel fir with glowing baubles and a star.
+// Origin at the bottom centre of the pot, about 1 unit tall
+function buildChristmasTree() {
+  const group = new THREE.Group()
+  const box = (w, h, d, material, x, y, z) => {
+    const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), material)
+    mesh.position.set(x, y, z)
+    mesh.castShadow = mesh.receiveShadow = true
+    group.add(mesh)
+    return mesh
+  }
+  const material = (color, glow = 0) =>
+    new THREE.MeshStandardMaterial({
+      color,
+      emissive: glow ? color : 0x000000,
+      emissiveIntensity: glow
+    })
+  const pot = material(0xcb6040)
+  box(0.26, 0.12, 0.26, pot, 0, 0.06, 0)
+  box(0.3, 0.04, 0.3, pot, 0, 0.14, 0)
+  box(0.08, 0.1, 0.08, material(0x5a3a26), 0, 0.21, 0)
+
+  // Three drooping layers, each three steps from wide and dark to narrow
+  // and light, turned 45 degrees from the one below for a fuller shape
+  const greens = [0x0f3a24, 0x16502f, 0x1f6a3d].map(color => material(color))
+  const baubles = [0xb3122e, 0xf2b05e, 0xb3122e, 0xe07b53].map(color =>
+    material(color, 0.25)
+  )
+  const lights = material(0xffd9a0, 0.8)
+  const step = 0.07
+  ;[0.74, 0.56, 0.38].forEach((width, layer) => {
+    const tier = new THREE.Group()
+    tier.rotation.y = layer % 2 ? Math.PI / 4 : 0
+    const y0 = 0.24 + layer * 0.17
+    greens.forEach((green, s) => {
+      const w = width * (1 - s * 0.25)
+      const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, step, w), green)
+      mesh.position.y = y0 + (s + 0.5) * step
+      mesh.castShadow = mesh.receiveShadow = true
+      tier.add(mesh)
+    })
+    // Baubles half sunk into the bottom step's sides, lights on the next
+    for (let side = 0; side < 4; side++) {
+      const angle = (side * Math.PI) / 2
+      const along = (side % 2 ? 0.18 : -0.18) * width
+      const placeOnSide = (mesh, w, y) => {
+        const out = w / 2
+        mesh.position.set(
+          Math.cos(angle) * out - Math.sin(angle) * along,
+          y,
+          Math.sin(angle) * out + Math.cos(angle) * along
+        )
+        tier.add(mesh)
+      }
+      placeOnSide(
+        new THREE.Mesh(
+          new THREE.BoxGeometry(0.06, 0.06, 0.06),
+          baubles[(layer + side) % baubles.length]
+        ),
+        width,
+        y0 + step * 0.3
+      )
+      placeOnSide(
+        new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.03, 0.03), lights),
+        width * 0.75,
+        y0 + step * 1.5
+      )
+    }
+    group.add(tier)
+  })
+  box(0.1, 0.07, 0.1, greens[2], 0, 0.24 + 2 * 0.17 + 3 * step + 0.035, 0)
+
+  // Star: five-point pixel star on a short stem, one merged mesh. Turned
+  // 45 degrees to cancel the room's turn, so it faces the camera
+  const cell = 0.034
+  const cubes = []
+  STAR_PIXELS.forEach((row, i) => {
+    for (let j = 0; j < row.length; j++) {
+      if (row[j] !== '#') continue
+      const cube = new THREE.BoxGeometry(cell, cell, cell)
+      cube.translate(
+        (j - (row.length - 1) / 2) * cell,
+        ((STAR_PIXELS.length - 1) / 2 - i) * cell,
+        0
+      )
+      cubes.push(cube)
+    }
+  })
+  // Seated low on the tip; a green spire reaches up into the star's solid
+  // centre column so it's held by the tree, not floating above it
+  const top = 0.24 + 2 * 0.17 + 4 * step
+  const starY = top + 3 * cell
+  const spireTop = starY - cell
+  box(
+    cell,
+    spireTop - top + step,
+    cell,
+    greens[2],
+    0,
+    (spireTop + top - step) / 2,
+    0
+  )
+  const star = new THREE.Mesh(
+    mergeBufferGeometries(cubes),
+    new THREE.MeshStandardMaterial({
+      color: 0xe8a020,
+      emissive: 0xc47a10,
+      emissiveIntensity: 0.3
+    })
+  )
+  star.position.y = starY
+  star.rotation.y = Math.PI / 4
+  group.add(star)
+  return group
+}
+
+// Classic five-point star as pixel art, top row first
+const STAR_PIXELS = [
+  '...#...',
+  '...#...',
+  '..###..',
+  '#######',
+  '.#####.',
+  '..###..',
+  '.##.##.',
+  '.#...#.'
+]
 
 // Summer: a slim voxel palm tree
 function buildPalm() {
@@ -1588,8 +1823,6 @@ const VoxelDog = ({
   const refThemeSwitch = useRef(null)
   const labelBg = useColorModeValue('brand.tealDeep', 'brand.sand')
   const labelColor = useColorModeValue('brand.cream', 'brand.night')
-  const urlDogGLB = '/perrito.glb'
-
   // Re-evaluate lighting on theme change and every minute for the clock
   useEffect(() => {
     const refresh = () => {
@@ -1754,6 +1987,30 @@ const VoxelDog = ({
       let armL = null
       let mugPart = null
       let eyelids = null
+      // His body (split off the chair in Blender, pivot at the hips): head,
+      // paws and laptop lid ride on it, so it can breathe, lean and hop
+      let dogPart = null
+      let dogRestY = 0
+      // Saying hi (see visitPose): rest and rug spots in model space, the
+      // laptop he leaves on the seat, and the triggers
+      let visitStart = null
+      let visitLid = 0
+      let hiShown = -1
+      let readyAt = null // when the intro ended
+      let lastPetAt = -1e9
+      let wantHi = false
+      const dogRestPos = new THREE.Vector3()
+      const dogRugPos = new THREE.Vector3()
+      let laptopPart = null
+      let legParts = [] // pivot at the hip: rotation.x 0 sitting, PI/2 down
+      // Tail (pivot at its base, hidden in the chair back while he sits)
+      let tailPart = null
+      let legRest = [] // their sitting positions on his body
+      let footDrop = 0 // standing: feet this far below his body's pivot
+      const laptopRestPos = new THREE.Vector3()
+      const laptopRestQuat = new THREE.Quaternion()
+      const laptopFrom = new THREE.Vector3()
+      let laptopSeatY = 0
       // Post books on the shelf: { mesh, restZ, pullOut, slug, topic }
       const books = []
       const armRRest = new THREE.Vector3()
@@ -1782,10 +2039,10 @@ const VoxelDog = ({
       let nextDrinkAt = performance.now() + 7000 + Math.random() * 5000
       let drinkStart = null
       let nextBlinkAt = performance.now() + 2000
-      // Where Perrito looks: the hovered object, else the window, else the
-      // open panel. Smoothed head yaw/pitch and how much the look applies
+      // Where Perrito looks: the visitor while saying hi, the window in an
+      // idle moment, else the open panel (never the mouse). Smoothed head
+      // yaw/pitch and how much the look applies
       const look = { yaw: 0, pitch: 0, level: 0 }
-      let hoverPoint = null
       const lookPoint = new THREE.Vector3()
       const headWorld = new THREE.Vector3()
       let windowPoint = null
@@ -1819,6 +2076,12 @@ const VoxelDog = ({
         allowContextMenu,
         true
       )
+
+      // Double click on Perrito (the clicks land as pets): he says hi
+      const onDoubleClick = () => {
+        if (performance.now() - lastPetAt < 600) wantHi = true
+      }
+      renderer.domElement.addEventListener('dblclick', onDoubleClick)
 
       // 60 fps frames since the last render, so motion keeps the same speed
       // at 30, 60 or 120 fps; k(rate) is a per-frame rate scaled to that
@@ -1854,14 +2117,6 @@ const VoxelDog = ({
         camera,
         dom: renderer.domElement,
         onHover: (spot, x, y) => {
-          // Not his own head or paws: looking at himself loops (the head
-          // moves, so the point moves, so the head moves...)
-          hoverPoint =
-            spot && !spot.self
-              ? new THREE.Box3()
-                  .setFromObject(spot.object)
-                  .getCenter(new THREE.Vector3())
-              : null
           const label = refLabel.current
           if (!label) return
           label.style.display = spot ? 'block' : 'none'
@@ -2066,7 +2321,7 @@ const VoxelDog = ({
         .catch(() => [])
 
       Promise.all([
-        loadGLTFModel(scene, urlDogGLB, {
+        loadGLTFModel(scene, '/perrito.glb', {
           receiveShadow: true,
           castShadow: true
         }).catch(() => null),
@@ -2346,6 +2601,20 @@ const VoxelDog = ({
           palm.scale.setScalar(size.y * 1.15)
           palm.position.set(box.min.x - size.x * 0.3, box.min.y, rugCenterZ)
           scene.add(palm)
+        } else if (isChristmas()) {
+          // The tree takes the monstera's corner; the plant is only hidden
+          plant.group.visible = false
+          const tree = buildChristmasTree()
+          const treeScale = size.y * 0.8
+          tree.scale.setScalar(treeScale)
+          // Clear of the left wall (and its rail) and the open front edge
+          const reach = TREE_REACH * treeScale + size.y * 0.03
+          tree.position.set(
+            reach,
+            0,
+            Math.min(plant.group.position.z, roomSize - reach)
+          )
+          room.group.add(tree)
         }
 
         // Winter: a little snow cap settled on the lamp shade
@@ -2360,6 +2629,7 @@ const VoxelDog = ({
         }
 
         // Movable parts split out in Blender: pivots at neck and hinge
+        dogPart = model.getObjectByName('dog')
         headPart = model.getObjectByName('head')
         lidPart = model.getObjectByName('laptop_lid')
         hotspots.add(lidPart, {
@@ -2370,11 +2640,48 @@ const VoxelDog = ({
         armR = model.getObjectByName('arm_R')
         armL = model.getObjectByName('arm_L')
         mugPart = model.getObjectByName('mug')
+        // Pivot sits at the mug's base, so it grows up off the armrest
+        mugPart?.scale.multiplyScalar(MUG_SCALE)
         hotspots.add(mugPart, { label: '☕ About me', href: '/#about' })
+        // Christmas: his beanie becomes a Santa hat (white brim, pompom)
+        if (headPart?.material.map && isChristmas()) {
+          const hat = new THREE.Box3().setFromPoints(
+            palettePoints(headPart, BEANIE_REDS)
+          )
+          if (!hat.isEmpty()) {
+            const hatSize = hat.getSize(new THREE.Vector3())
+            const centre = hat.getCenter(new THREE.Vector3())
+            const white = new THREE.MeshStandardMaterial({ color: 0xf4f1ec })
+            // Brim: a band just wider than the hat around its bottom edge
+            const brimHeight = hatSize.y * 0.22
+            const brim = new THREE.Mesh(
+              new THREE.BoxGeometry(
+                hatSize.x * 1.06,
+                brimHeight,
+                hatSize.z * 1.06
+              ),
+              white
+            )
+            brim.position.set(centre.x, hat.min.y + brimHeight / 2, centre.z)
+            const side = hatSize.x * 0.18
+            const pompom = new THREE.Mesh(
+              new THREE.BoxGeometry(side, side, side),
+              white
+            )
+            pompom.position.set(centre.x, hat.max.y + side * 0.3, centre.z)
+            for (const part of [brim, pompom]) {
+              part.castShadow = true
+              scene.add(part)
+              // Follows his head when he nods or looks around
+              headPart.attach(part)
+            }
+          }
+        }
         eyelids = model.getObjectByName('eyelids')
         // Petting: click his head, paws or eyelids
         const pet = () => {
           const now = performance.now()
+          lastPetAt = now
           if (sleepLevel > 0.5) {
             wakeStart = now
           } else {
@@ -2392,7 +2699,7 @@ const VoxelDog = ({
             heart.sprite.visible = true
           }
         }
-        for (const part of [headPart, armL, armR, eyelids]) {
+        for (const part of [headPart, armL, armR, eyelids, dogPart]) {
           hotspots.add(part, {
             label: '🐾 Pet Perrito',
             action: pet,
@@ -2457,6 +2764,96 @@ const VoxelDog = ({
               box.min.z + size.z * 0.5
             )
         zScale = size.y
+
+        // Head, paws and lid ride on the body from here on (positions above
+        // were read in model space, so this comes after them)
+        if (dogPart) {
+          model.updateMatrixWorld(true)
+          // The laptop rides on his lap and the lid on the laptop, so he
+          // can set both down on the seat when he hops off
+          laptopPart = model.getObjectByName('laptop')
+          legParts = ['leg_L', 'leg_R']
+            .map(name => model.getObjectByName(name))
+            .filter(Boolean)
+          tailPart = model.getObjectByName('tail')
+          for (const part of [
+            headPart,
+            armR,
+            armL,
+            laptopPart,
+            tailPart,
+            ...legParts
+          ]) {
+            if (part) dogPart.attach(part)
+          }
+          for (const leg of [...legParts, tailPart].filter(Boolean)) {
+            hotspots.add(leg, {
+              label: '🐾 Pet Perrito',
+              action: pet,
+              self: true
+            })
+          }
+          if (lidPart) (laptopPart || dogPart).attach(lidPart)
+          if (laptopPart) {
+            laptopRestPos.copy(laptopPart.position)
+            laptopRestQuat.copy(laptopPart.quaternion)
+            hotspots.add(laptopPart, {
+              label: '💻 GitHub ↗',
+              href: GITHUB_URL,
+              external: true
+            })
+          }
+          dogRestY = dogPart.position.y
+          dogRestPos.copy(dogPart.position)
+          // The rug spot: in front of the chair, sitting on the floor (he
+          // sinks into the seat by the same depth, so his bottom stays
+          // hidden the same way). Seat top: where his body's pivot sits
+          const chairBox = new THREE.Box3().setFromPoints(
+            palettePoints(
+              model.getObjectByName('body'),
+              CHAIR_COLORS.map(([index]) => index)
+            )
+          )
+          const restWorld = dogPart.getWorldPosition(new THREE.Vector3())
+          const seatDrop = restWorld.y - box.min.y
+          // Standing, his legs tuck under his body and his feet are a
+          // leg's length below the (lowered) hip pivot. Without separate
+          // legs (older model) he just sits on the rug
+          footDrop = seatDrop * 0.12
+          if (legParts.length) {
+            const leg = legParts[0]
+            leg.geometry.computeBoundingBox()
+            footDrop =
+              leg.geometry.boundingBox.max.z - (leg.position.y - LEG_STAND.down)
+            legRest = legParts.map(part => part.position.clone())
+          }
+          const behind = zScale * 0.2 // his back reaches this far behind the pivot
+          const gap = zScale * 0.2 // clear floor between his back and the chair
+          const rugWorld = new THREE.Vector3(
+            restWorld.x,
+            box.min.y + footDrop,
+            chairBox.max.z + behind + gap
+          )
+          dogRugPos.copy(model.worldToLocal(rugWorld))
+          // How far the laptop drops from his lap onto the seat
+          laptopSeatY = seatDrop * 0.3
+          if (armR) armRRest.copy(armR.position)
+          if (armL) armLRest.copy(armL.position)
+          // Voxel faces that share a plane flicker. Push the chair a bit
+          // further back in depth than his body, and his body than his
+          // paws, so where they touch the nearer part always wins
+          const chairPart = model.getObjectByName('body')
+          for (const [part, offset] of [
+            [chairPart, 2],
+            [dogPart, 1]
+          ]) {
+            if (!part?.isMesh) continue
+            part.material = part.material.clone()
+            part.material.polygonOffset = true
+            part.material.polygonOffsetFactor = offset
+            part.material.polygonOffsetUnits = offset
+          }
+        }
         zMaterial = new THREE.SpriteMaterial({
           map: buildZTexture(),
           color: initial.zColor,
@@ -2632,7 +3029,9 @@ const VoxelDog = ({
         if (!zOrigin) return
         // Ease so the lid starts and ends its swing gently
         const eased = sleepLevel * sleepLevel * (3 - 2 * sleepLevel)
-        if (lidPart) lidPart.rotation.x = (-Math.PI / 2) * eased
+        if (lidPart) {
+          lidPart.rotation.x = (-Math.PI / 2) * Math.max(eased, visitLid)
+        }
         if (screenLight) {
           // Screen lights the face in the dark, switches off with the lid
           const glow = 0.25 + (refLightTarget.current.lampGlow || 0) * 1.2
@@ -2727,7 +3126,6 @@ const VoxelDog = ({
       // Where to look: hovered object > window gaze >
       // the open panel. Returns a world point or null
       const lookGoal = (now, gaze) => {
-        if (hoverPoint) return hoverPoint
         if (gaze > 0 && windowPoint) return windowPoint
         if (refPanelWidth.current) {
           return lookPoint
@@ -2747,8 +3145,59 @@ const VoxelDog = ({
         const eased = smoothstep(sleepLevel) * (1 - 0.65 * wake)
         const awake = 1 - eased
 
+        // Saying hi: automatically once per page load, a few seconds after
+        // the intro (room view only), or on a double click. Only when he's
+        // awake, not busy, and the visitor hasn't asked for less motion
+        const calm =
+          awake > 0.95 && drinkStart === null && !idle && !reduceMotion
+        const autoHi =
+          !saidHiThisLoad &&
+          readyAt !== null &&
+          now - readyAt > HI_DELAY_MS &&
+          !refPanelWidth.current &&
+          (document.visibilityState === 'visible' || HI_TEST !== null)
+        const forceHi = HI_TEST !== null && !saidHiThisLoad
+        if (
+          visitStart === null &&
+          dogPart &&
+          ((calm && (autoHi || wantHi)) || forceHi)
+        ) {
+          visitStart = now
+          saidHiThisLoad = true
+          hiShown = -1
+          // The laptop stays behind on the seat
+          if (laptopPart) {
+            dogPart.parent.attach(laptopPart)
+            laptopFrom.copy(laptopPart.position)
+          }
+        }
+        wantHi = false
+        const visitMs =
+          visitStart === null
+            ? -1
+            : HI_TEST !== null
+            ? Number(HI_TEST)
+            : now - visitStart
+        const visit = visitMs >= 0 ? visitPose(visitMs) : null
+        if (visit && visitMs >= VISIT_MS) {
+          // Back on the seat: the laptop rides on his lap again
+          visitStart = null
+          if (laptopPart) {
+            dogPart.attach(laptopPart)
+            laptopPart.position.copy(laptopRestPos)
+            laptopPart.quaternion.copy(laptopRestQuat)
+          }
+        }
+        visitLid = visit ? visit.lid : 0
+        const visiting = visit ? Math.max(visit.lid, visit.out) : 0
+
         // A coffee break every 20-40 s while awake
-        if (drinkStart === null && awake > 0.95 && now >= nextDrinkAt) {
+        if (
+          drinkStart === null &&
+          !visit &&
+          awake > 0.95 &&
+          now >= nextDrinkAt
+        ) {
           drinkStart = now
         }
         let drink = null
@@ -2768,7 +3217,7 @@ const VoxelDog = ({
             IDLE.every[0] +
             Math.random() * (IDLE.every[1] - IDLE.every[0])
         }
-        if (!idle && !drink && awake > 0.95 && now >= nextIdleAt) {
+        if (!idle && !drink && !visit && awake > 0.95 && now >= nextIdleAt) {
           const kind = ['stretch', 'think', 'window'][
             Math.floor(Math.random() * 3)
           ]
@@ -2795,18 +3244,93 @@ const VoxelDog = ({
         // Paws up for a stretch or a cheer; typing pauses meanwhile
         // Paws pause typing for a cheer; the stretch is a neck stretch
         const armsUp = Math.max(stretch, cheer)
-        const work = awake * (1 - Math.max(armsUp, think))
+        const work = awake * (1 - Math.max(armsUp, think, visiting))
         // Cheer: paws bounce at his chin
         const bounce = Math.abs(Math.sin((now - cheerStart) / 90)) * 0.08
 
+        // The greeting, one word per beat of the wave
+        if (visit && visit.wave > 0) {
+          const word = Math.min(
+            HI_WORDS.length - 1,
+            Math.floor(((visitMs - 1800) / 2200) * HI_WORDS.length)
+          )
+          if (word !== hiShown) {
+            hiShown = word
+            showBubble(HI_WORDS[word], now)
+          }
+        }
+
         // Thought bubbles now and then while awake
-        if (!bubble && !drink && awake > 0.95 && now >= nextBubbleAt) {
+        if (
+          !bubble &&
+          !drink &&
+          !visit &&
+          awake > 0.95 &&
+          now >= nextBubbleAt
+        ) {
           const late = currentHour() >= 21
           const pool = late ? [...THOUGHTS, ...LATE_THOUGHTS] : THOUGHTS
           showBubble(pool[Math.floor(Math.random() * pool.length)], now)
         }
         updateBubble(now, awake)
         updateHearts(now)
+
+        // Body (pivot at the hips; +x leans forward, +z tips to his right).
+        // Breathing: quick and light awake, slow and deep asleep. Leans in
+        // to read while typing, slumps forward and sideways asleep, sits up
+        // tall for a stretch, hops on a cheer, wiggles when petted. Small
+        // angles only: his back and sides already touch the chair
+        if (dogPart) {
+          const breath =
+            Math.sin(time * 0.035) * 0.01 * awake +
+            Math.sin(time * 0.016) * 0.022 * eased
+          dogPart.scale.y =
+            1 + breath + 0.035 * stretch + (visit ? visit.stretch : 0)
+          dogPart.position.y =
+            dogRestY +
+            Math.abs(Math.sin((now - cheerStart) / 160)) * 0.12 * cheer
+          const petWiggle =
+            petEnv > 0 ? Math.sin(petT * Math.PI * 4) * 0.035 * petEnv : 0
+          dogPart.rotation.set(
+            0.035 * work + 0.06 * eased + 0.02 * think,
+            0,
+            0.045 * eased + petWiggle - 0.025 * think
+          )
+          if (visit) {
+            // Steady across the floor between seat and rug, up and down in
+            // a gravity arc, crouching and tipping into each jump. He keeps
+            // facing out like the chair, square with the room
+            dogPart.position.lerpVectors(dogRestPos, dogRugPos, visit.out)
+            dogPart.position.y += visit.arc * HOP_HEIGHT
+            // Squashing shortens his legs too: keep his feet on the floor
+            dogPart.position.y -=
+              footDrop * (1 - dogPart.scale.y) * visit.legs * visit.out
+            dogPart.rotation.x += visit.lean + visit.pitch
+            // Legs swing from forwards (sitting) to straight down, moving
+            // under the middle of his body as they go
+            legParts.forEach((leg, i) => {
+              leg.rotation.x = (Math.PI / 2) * visit.legs
+              leg.position.set(
+                legRest[i].x,
+                legRest[i].y - LEG_STAND.down * visit.legs,
+                legRest[i].z - LEG_STAND.back * visit.legs
+              )
+            })
+            // Out of the chair the tail shows: a happy wag on the rug
+            if (tailPart) {
+              tailPart.rotation.y = Math.sin(now / 85) * 0.55 * visit.out
+            }
+            // The laptop settles from his lap onto the seat
+            if (laptopPart && laptopPart.parent !== dogPart) {
+              laptopPart.position.set(
+                laptopFrom.x,
+                laptopFrom.y - laptopSeatY * visit.out,
+                laptopFrom.z
+              )
+            }
+          }
+          dogPart.updateMatrixWorld()
+        }
 
         // Typing: bursts of quick, uneven taps (paws lift = negative x).
         // Asleep: arms droop a little onto the closed laptop
@@ -2820,6 +3344,7 @@ const VoxelDog = ({
           armL.rotation.set(-tap(0) * 0.2 * work + droop, 0, 0)
           armL.position.copy(armLRest)
           posePaw(armL, armLRest, PAW_POSES.cheer, cheer, -1, bounce)
+          if (visit) posePaw(armL, armLRest, PAW_POSES.reach, visit.air, -1)
         }
         if (armR) {
           if (drink) {
@@ -2837,6 +3362,14 @@ const VoxelDog = ({
               0
             )
             posePaw(armR, armRRest, PAW_POSES.cheer, cheer, 1, bounce)
+            if (visit) posePaw(armR, armRRest, PAW_POSES.reach, visit.air, 1)
+            // Waving: paw up beside his face, swinging side to side
+            if (visit && visit.wave > 0) {
+              posePaw(armR, armRRest, PAW_POSES.wave, visit.wave, 1)
+              armR.rotation.z = Math.sin(now / 110) * 0.45 * visit.wave
+            } else {
+              armR.rotation.z = 0
+            }
           }
         }
 
@@ -2909,6 +3442,8 @@ const VoxelDog = ({
           ry += 0.45 * lamp
           // Cheer: head back; thinking: up and to the side
           rx -= 0.2 * cheer + 0.22 * think
+          // Greeting: his head tips up towards the visitor
+          if (visit) rx -= 0.18 * visit.turn
           ry += 0.18 * think
           // Neck stretch: eyes shut, head rolls slowly to one side and then
           // the other (his arms are only paws, so no big arm stretch)
@@ -3051,6 +3586,7 @@ const VoxelDog = ({
       let req = null
       // Reduced motion: no intro swing, start on the hero angle
       let frame = reduceMotion ? 101 : 0
+      let introDone = false
       let tick = 0 // every rendered frame (frame stops counting after the intro)
       let lastFrame = performance.now()
       let skipped = false
@@ -3080,8 +3616,10 @@ const VoxelDog = ({
             target.z + p.z * Math.cos(rotSpeed) - p.x * Math.sin(rotSpeed)
           camera.lookAt(target)
         } else {
-          if (frame === 101) {
-            frame++
+          // Intro done: objects become clickable (once)
+          if (!introDone) {
+            introDone = true
+            readyAt = performance.now()
             hotspots.setEnabled(true)
           }
           updateSway(performance.now())
@@ -3113,6 +3651,7 @@ const VoxelDog = ({
           allowContextMenu,
           true
         )
+        renderer.domElement.removeEventListener('dblclick', onDoubleClick)
         renderer.domElement.remove()
         renderer.dispose()
       }

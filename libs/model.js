@@ -13,7 +13,8 @@ export function loadGLTFModel(
       glbPath,
       gltf => {
         const obj = gltf.scene
-        obj.name = 'dog'
+        // Not 'dog': that's Perrito's body part inside the model
+        obj.name = 'perrito'
         obj.position.y = 0
         obj.position.x = 0
         obj.receiveShadow = receiveShadow
